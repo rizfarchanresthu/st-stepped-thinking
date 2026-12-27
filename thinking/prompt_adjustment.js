@@ -121,8 +121,8 @@ function stripReplyInstructionsFromChatCompletion(event) {
         return;
     }
 
-    for (const jailbreak of getActiveJailbreakTexts()) {
-        stripJailbreakFromChat(event.chat, jailbreak);
+    for (const instruction of getActiveReplyInstructionTexts()) {
+        stripJailbreakFromChat(event.chat, instruction);
     }
 
     keepThoughtPromptLast(event.chat);
@@ -137,8 +137,8 @@ function stripReplyInstructionsFromTextCompletion(event) {
         return;
     }
 
-    for (const jailbreak of getActiveJailbreakTexts()) {
-        const needle = normalizePromptText(jailbreak);
+    for (const instruction of getActiveReplyInstructionTexts()) {
+        const needle = normalizePromptText(instruction);
         if (!needle) {
             continue;
         }
@@ -209,6 +209,61 @@ function keepThoughtPromptLast(chat) {
 
     const [thoughtMessage] = chat.splice(thoughtIndex, 1);
     chat.push(thoughtMessage);
+}
+
+/**
+ * @return {string[]}
+ */
+function getActiveReplyInstructionTexts() {
+    return uniquePromptTexts([
+        ...getActiveMainPromptTexts(),
+        ...getActiveJailbreakTexts(),
+    ]);
+}
+
+/**
+ * @return {string[]}
+ */
+function getActiveMainPromptTexts() {
+    const context = getContext();
+    const characterId = Number(context.characterId);
+    const character = Number.isInteger(characterId) ? context.characters?.[characterId] : null;
+    const characterMain = (
+        context.chatMetadata?.system_prompt
+        || character?.data?.system_prompt
+        || ''
+    ).trim();
+    const texts = [];
+
+    if (context.mainApi !== 'openai') {
+        if (!power_user.sysprompt?.enabled) {
+            return texts;
+        }
+
+        const original = power_user.sysprompt.content ?? '';
+        if (power_user.prefer_character_prompt && characterMain) {
+            texts.push(substituteParams(characterMain, { original }));
+        }
+
+        texts.push(substituteParams(original));
+        return uniquePromptTexts(texts);
+    }
+
+    const mainPrompt = oai_settings.prompts?.find(prompt => prompt.identifier === 'main');
+    const original = mainPrompt?.content ? substituteParams(mainPrompt.content) : '';
+    const canOverride = Boolean(
+        power_user.prefer_character_prompt
+        && characterMain
+        && mainPrompt
+        && mainPrompt.forbid_overrides !== true,
+    );
+
+    if (canOverride) {
+        texts.push(substituteParams(characterMain, { original }));
+    }
+
+    texts.push(original);
+    return uniquePromptTexts(texts);
 }
 
 /**
