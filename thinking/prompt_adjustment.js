@@ -72,6 +72,13 @@ export function setThoughtGenerationActive(active) {
 }
 
 /**
+ * @return {boolean}
+ */
+export function isThoughtGenerationActive() {
+    return thoughtGenerationActive;
+}
+
+/**
  * @param {string} thoughtPrompt
  * @return {void}
  */
@@ -88,6 +95,8 @@ export function wrapThinkingPrompt(prompt) {
         'Pause the roleplay. This is a private notes step, not the character reply.',
         'Output only the notes requested below.',
         'Do not write dialogue, narration, actions, or {{char}}\'s next reply.',
+        'The latest user message is scene context only, including a Generate instruction. Do not answer it as {{char}}.',
+        'Earlier thought blocks are not a writing template when they contain dialogue or narration.',
         '',
         prompt,
         '',

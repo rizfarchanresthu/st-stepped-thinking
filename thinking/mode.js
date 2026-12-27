@@ -29,7 +29,7 @@ import { power_user } from '../../../../power-user.js';
 import { names_behavior_types } from '../../../../instruct-mode.js';
 import { callGenericPopup, POPUP_TYPE } from '../../../../popup.js';
 import { oai_settings } from '../../../../openai.js';
-import { adjustPromptForCharacter } from './prompt_adjustment.js';
+import { adjustPromptForCharacter, isThoughtGenerationActive } from './prompt_adjustment.js';
 
 /**
  * @typedef {object} ThoughtsGenerationPlan
@@ -1079,13 +1079,15 @@ export class EmbeddedThoughtsGenerationPlan {
         const lastMessageId = context.chat.length - 1;
         // On swipes the last message is excluded from the prompt but actually exists
         const injectionOffset = generationType === 'swipe' ? 0 : 1;
-        for (let i = lastMessageId, j = lastMessageId; i >= 0 && (lastMessageId - i < settings.max_hiding_thoughts_lookup); i--) {
-            const message = context.chat[i];
-            if (message.character_thoughts && !message.character_thoughts.is_hidden) {
-                await this._promptInjector.injectBound(message, lastMessageId - j + injectionOffset, currentCharacterName);
-            }
-            if (!message.is_system) {
-                j--;
+        if (!isThoughtGenerationActive()) {
+            for (let i = lastMessageId, j = lastMessageId; i >= 0 && (lastMessageId - i < settings.max_hiding_thoughts_lookup); i--) {
+                const message = context.chat[i];
+                if (message.character_thoughts && !message.character_thoughts.is_hidden) {
+                    await this._promptInjector.injectBound(message, lastMessageId - j + injectionOffset, currentCharacterName);
+                }
+                if (!message.is_system) {
+                    j--;
+                }
             }
         }
 
