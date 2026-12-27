@@ -1,4 +1,4 @@
-import { event_types, eventSource, extension_prompt_roles } from '../../../../../script.js';
+import { event_types, eventSource, extension_prompt_roles, substituteParams } from '../../../../../script.js';
 import { formatInstructModeChat } from '../../../../instruct-mode.js';
 import { settings } from '../settings/settings.js';
 import { getContext } from '../../../../extensions.js';
@@ -16,6 +16,14 @@ let textCompletionAdjustments = [];
  * @type {[{actual: string, desired: string, name: string}]}
  */
 let chatCompletionAdjustments = [];
+/**
+ * @type {boolean}
+ */
+let thoughtGenerationActive = false;
+/**
+ * @type {string}
+ */
+let activeThoughtPrompt = '';
 
 export function registerPromptAdjustmentListeners() {
     eventSource.makeFirst(event_types.GENERATE_BEFORE_COMBINE_PROMPTS, event => {
@@ -47,7 +55,44 @@ export function registerPromptAdjustmentListeners() {
         chatCompletionAdjustments = [];
     });
 
+    eventSource.on(event_types.CHAT_COMPLETION_PROMPT_READY, stripReplyInstructionsFromChatCompletion);
+    eventSource.on(event_types.GENERATE_AFTER_COMBINE_PROMPTS, stripReplyInstructionsFromTextCompletion);
     eventSource.on(event_types.GENERATION_STOPPED, () => resetPromptAdjustments);
+}
+
+/**
+ * @param {boolean} active
+ * @return {void}
+ */
+export function setThoughtGenerationActive(active) {
+    thoughtGenerationActive = Boolean(active);
+    if (!thoughtGenerationActive) {
+        activeThoughtPrompt = '';
+    }
+}
+
+/**
+ * @param {string} thoughtPrompt
+ * @return {void}
+ */
+export function setActiveThoughtPrompt(thoughtPrompt) {
+    activeThoughtPrompt = thoughtPrompt ?? '';
+}
+
+/**
+ * @param {string} prompt
+ * @return {string}
+ */
+export function wrapThinkingPrompt(prompt) {
+    return [
+        'Pause the roleplay. This is a private notes step, not the character reply.',
+        'Output only the notes requested below.',
+        'Do not write dialogue, narration, actions, or {{char}}\'s next reply.',
+        '',
+        prompt,
+        '',
+        'Stop after the notes. Do not continue the scene.',
+    ].join('\n');
 }
 
 /**
@@ -56,6 +101,154 @@ export function registerPromptAdjustmentListeners() {
 export function resetPromptAdjustments() {
     textCompletionAdjustments = [];
     chatCompletionAdjustments = [];
+}
+
+/**
+ * @param {{chat: object[], dryRun?: boolean}} event
+ * @return {void}
+ */
+function stripReplyInstructionsFromChatCompletion(event) {
+    if (!thoughtGenerationActive || !Array.isArray(event?.chat)) {
+        return;
+    }
+
+    for (const jailbreak of getActiveJailbreakTexts()) {
+        stripJailbreakFromChat(event.chat, jailbreak);
+    }
+
+    keepThoughtPromptLast(event.chat);
+}
+
+/**
+ * @param {{prompt: string, dryRun?: boolean}} event
+ * @return {void}
+ */
+function stripReplyInstructionsFromTextCompletion(event) {
+    if (!thoughtGenerationActive || typeof event?.prompt !== 'string') {
+        return;
+    }
+
+    for (const jailbreak of getActiveJailbreakTexts()) {
+        const needle = normalizePromptText(jailbreak);
+        if (!needle) {
+            continue;
+        }
+
+        const normalizedPrompt = normalizePromptText(event.prompt);
+        if (normalizedPrompt.includes(needle)) {
+            event.prompt = normalizedPrompt.replaceAll(needle, '');
+        }
+    }
+}
+
+/**
+ * @param {object[]} chat
+ * @param {string} jailbreak
+ * @return {void}
+ */
+function stripJailbreakFromChat(chat, jailbreak) {
+    const needle = normalizePromptText(jailbreak);
+    if (!needle) {
+        return;
+    }
+
+    for (let i = chat.length - 1; i >= 0; i--) {
+        const content = chat[i]?.content;
+        if (typeof content !== 'string') {
+            continue;
+        }
+
+        const normalized = normalizePromptText(content);
+        if (normalized === needle) {
+            chat.splice(i, 1);
+            continue;
+        }
+
+        if (normalized.includes(needle)) {
+            chat[i].content = normalized.replaceAll(needle, '').trim();
+            if (!chat[i].content) {
+                chat.splice(i, 1);
+            }
+        }
+    }
+}
+
+/**
+ * @param {string} value
+ * @return {string}
+ */
+function normalizePromptText(value) {
+    return String(value ?? '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+}
+
+/**
+ * @param {object[]} chat
+ * @return {void}
+ */
+function keepThoughtPromptLast(chat) {
+    const thoughtPrompt = substituteParams(activeThoughtPrompt).trim();
+    if (!thoughtPrompt) {
+        return;
+    }
+
+    const thoughtIndex = chat.findIndex(message =>
+        typeof message?.content === 'string' && message.content.includes(thoughtPrompt)
+    );
+    if (thoughtIndex === -1 || thoughtIndex === chat.length - 1) {
+        return;
+    }
+
+    const [thoughtMessage] = chat.splice(thoughtIndex, 1);
+    chat.push(thoughtMessage);
+}
+
+/**
+ * @return {string[]}
+ */
+function getActiveJailbreakTexts() {
+    const context = getContext();
+    const characterId = Number(context.characterId);
+    const character = Number.isInteger(characterId) ? context.characters?.[characterId] : null;
+    const characterJailbreak = character?.data?.post_history_instructions?.trim() ?? '';
+    const texts = [];
+
+    if (context.mainApi !== 'openai') {
+        if (!power_user.sysprompt?.enabled) {
+            return texts;
+        }
+
+        const original = power_user.sysprompt.post_history ?? '';
+        if (power_user.prefer_character_jailbreak && characterJailbreak) {
+            texts.push(substituteParams(characterJailbreak, { original }));
+        }
+
+        texts.push(substituteParams(original));
+        return uniquePromptTexts(texts);
+    }
+
+    const jailbreakPrompt = oai_settings.prompts?.find(prompt => prompt.identifier === 'jailbreak');
+    const original = jailbreakPrompt?.content ? substituteParams(jailbreakPrompt.content) : '';
+    const canOverride = Boolean(
+        power_user.prefer_character_jailbreak
+        && characterJailbreak
+        && jailbreakPrompt
+        && jailbreakPrompt.forbid_overrides !== true,
+    );
+
+    if (canOverride) {
+        texts.push(substituteParams(characterJailbreak, { original }));
+    }
+
+    texts.push(original);
+    return uniquePromptTexts(texts);
+}
+
+/**
+ * @param {string[]} texts
+ * @return {string[]}
+ */
+function uniquePromptTexts(texts) {
+    return [...new Set(texts.map(normalizePromptText).filter(Boolean))];
 }
 
 /**

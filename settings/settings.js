@@ -536,7 +536,12 @@ async function showCharacterSettingsPopup(characterAvatar) {
         },
     );
 
-    const popup = callGenericPopup(template, POPUP_TYPE.TEXT, '', { okButton: 'Activate', cancelButton: 'Deactivate' });
+    const popup = callGenericPopup(template, POPUP_TYPE.TEXT, '', {
+        okButton: 'Activate',
+        cancelButton: 'Deactivate',
+        allowVerticalScrolling: true,
+        wide: true,
+    });
     popup.then(resolveCharacterSelectionPopup(characterAvatar));
 
     $(`#stepthink_character_settings--${shortName}`).ready(onCharacterSettingReady(shortName, setting));
@@ -843,7 +848,7 @@ class ThinkingPromptSettings {
      * @return {number}
      */
     #getLowestFreeId() {
-        const takenIds = this.#settings.map(prompt => prompt.id).sort();
+        const takenIds = this.#settings.map(prompt => prompt.id).sort((a, b) => a - b);
         let freeId = 0;
         for (const takenId of takenIds) {
             if (takenId !== freeId) {
@@ -995,6 +1000,18 @@ class ThinkingPromptList {
     #addSetting(name = '', prompt = '', isEnabled = true) {
         const id = this.#promptSettings.push(name, prompt, isEnabled);
         this.#render(id);
+        this.#scrollPromptIntoView(id);
+    }
+
+    /**
+     * @param {number} id
+     * @return {void}
+     */
+    #scrollPromptIntoView(id) {
+        const promptElement = document.getElementById(
+            `stepthink_prompt_item--${this.#promptSettings.owner}--${id}`,
+        );
+        promptElement?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     }
 
     /**

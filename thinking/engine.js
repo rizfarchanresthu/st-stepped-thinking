@@ -11,7 +11,12 @@ import { generationCaptured, releaseGeneration } from '../interconnection.js';
 import { settings } from '../settings/settings.js';
 import { is_group_generating } from '../../../../group-chats.js';
 import { findMode, registerThinkingModeListeners } from './mode.js';
-import { registerPromptAdjustmentListeners } from './prompt_adjustment.js';
+import {
+    registerPromptAdjustmentListeners,
+    setActiveThoughtPrompt,
+    setThoughtGenerationActive,
+    wrapThinkingPrompt,
+} from './prompt_adjustment.js';
 import { findChar, getCharIndex } from '../../../../utils.js';
 
 /**
@@ -36,6 +41,15 @@ let currentGenerationPlan;
  */
 let isThinking = false;
 let toastThinking, sendTextareaOriginalPlaceholder;
+
+/**
+ * @param {boolean} value
+ * @return {void}
+ */
+function setIsThinking(value) {
+    isThinking = value;
+    setThoughtGenerationActive(value);
+}
 
 // event listeners
 
@@ -207,7 +221,7 @@ async function runChatThinking(type, options, isDryRun) {
  * @return {void}
  */
 export async function stopThinking(textarea) {
-    isThinking = false;
+    setIsThinking(false);
     if (toastThinking) {
         toastr.clear(toastThinking);
     }
@@ -232,7 +246,7 @@ export async function runNewThoughtsGeneration(textarea, targetPromptIds = null)
     if (!generationCaptured()) {
         return;
     }
-    isThinking = true;
+    setIsThinking(true);
 
     try {
         await sendUserMessage(textarea);
@@ -248,7 +262,7 @@ export async function runNewThoughtsGeneration(textarea, targetPromptIds = null)
         await generateThoughtsWithDisabledInput(textarea);
         await currentGenerationPlan.hideThoughts();
     } finally {
-        isThinking = false;
+        setIsThinking(false);
         releaseGeneration();
     }
 }
@@ -261,7 +275,7 @@ export async function runRefreshGeneratedThoughts(targetThought) {
     if (!generationCaptured()) {
         return;
     }
-    isThinking = true;
+    setIsThinking(true);
 
     try {
         currentGenerationPlan = currentMode.createRefreshThoughtsGenerationPlan(targetThought);
@@ -273,7 +287,7 @@ export async function runRefreshGeneratedThoughts(targetThought) {
     } finally {
         await currentGenerationPlan.hideThoughts();
 
-        isThinking = false;
+        setIsThinking(false);
         currentGenerationPlan = currentMode.createDefaultGenerationPlan();
         releaseGeneration();
     }
@@ -449,9 +463,11 @@ async function generateCharacterThought(prompt) {
     const context = getContext();
 
     let result, isLengthAboveMinimum = true;
+    const thoughtPrompt = wrapThinkingPrompt(prompt);
+    setActiveThoughtPrompt(thoughtPrompt);
     do {
         result = await context.generateQuietPrompt({
-            quietPrompt: prompt,
+            quietPrompt: thoughtPrompt,
             skipWIAN: settings.is_wian_skipped,
             responseLength: settings.max_response_length,
             forceChId: currentGenerationPlan.getCharacterId(),
